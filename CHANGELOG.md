@@ -1,3 +1,10 @@
+## [3.0.0-OS24]
+
+### 2026-12-02
+
+- fix(android): builds with Cordova and minifyEnabled true  (#47)
+
+
 ## [3.0.0-OS23]
 
 ### 2026-10-23
