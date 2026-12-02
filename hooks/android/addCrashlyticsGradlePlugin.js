@@ -9,6 +9,7 @@ const GOOGLE_SERVICES_APPLY = "apply plugin: 'com.google.gms.google-services'";
 const MIN_GOOGLE_SERVICES_VERSION = '4.4.1';
 const DEFAULT_GOOGLE_SERVICES_VERSION = '4.4.2';
 const APPLY_MARKER = 'com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin';
+const GOOGLE_SERVICES_APPLIED = /^apply plugin:\s*(['"]com\.google\.gms\.google-services['"]|com\.google\.gms\.googleservices\.GoogleServicesPlugin)/m;
 const GOOGLE_SERVICES_LITERAL = /(['"])com\.google\.gms:google-services:(\d+(?:\.\d+)*)\1/;
 
 // Compares the numeric parts only (4.4.1 vs 4.10.0); returns <0, 0 or >0
@@ -87,8 +88,23 @@ function insertClasspath(rootBuildGradlePath, googleServicesVersion) {
 function insertApplyPlugin(appBuildGradlePath) {
     let contents = fs.readFileSync(appBuildGradlePath, 'utf8');
 
-    if (contents.includes(APPLY_MARKER)) {
+    // Top-level applies only, the template's own google-services apply is indented inside an `if`
+    const hasCrashlytics = contents.includes(APPLY_MARKER);
+    const hasGoogleServices = GOOGLE_SERVICES_APPLIED.test(contents);
+    if (hasCrashlytics && hasGoogleServices) {
         return; // already present, nothing to do
+    }
+
+    // Crashlytics looks up the Google-Services tasks when it registers the mapping file upload
+    // (builds with R8 on), so Google-Services has to be applied, by id, before it. Applying it again
+    // later (e.g. the template, when GradlePluginGoogleServicesEnabled is true) is a no-op.
+    if (hasCrashlytics) {
+        const crashlyticsMatch = contents.match(new RegExp(`^apply plugin:\\s*${APPLY_MARKER.replace(/\./g, '\\.')}`, 'm'));
+        if (crashlyticsMatch) {
+            contents = contents.replace(crashlyticsMatch[0], `${GOOGLE_SERVICES_APPLY}\n${crashlyticsMatch[0]}`);
+            fs.writeFileSync(appBuildGradlePath, contents);
+            return;
+        }
     }
 
     // Crashlytics needs the application plugin already applied
@@ -97,11 +113,13 @@ function insertApplyPlugin(appBuildGradlePath) {
         throw new Error('OUTSYSTEMS_PLUGIN_ERROR: could not locate `apply plugin: \'com.android.application\'` in ' + appBuildGradlePath);
     }
 
-    // Crashlytics looks up the Google-Services tasks when it registers the mapping file upload
-    // (builds with R8 on), so Google-Services has to be applied, by id, before it. Applying it again
-    // later (e.g. the template, when GradlePluginGoogleServicesEnabled is true) is a no-op.
-    const insertion = `${applicationPluginMatch[0]}${GOOGLE_SERVICES_APPLY}\napply plugin: ${APPLY_MARKER}\n`;
-    contents = contents.replace(applicationPluginMatch[0], insertion);
+    if (hasGoogleServices) {
+        const googleServicesMatch = contents.match(new RegExp(GOOGLE_SERVICES_APPLIED.source + '.*\\n?', 'm'));
+        contents = contents.replace(googleServicesMatch[0], `${googleServicesMatch[0]}apply plugin: ${APPLY_MARKER}\n`);
+    } else {
+        const crashlyticsApply = hasCrashlytics ? '' : `apply plugin: ${APPLY_MARKER}\n`;
+        contents = contents.replace(applicationPluginMatch[0], `${applicationPluginMatch[0]}${GOOGLE_SERVICES_APPLY}\n${crashlyticsApply}`);
+    }
 
     fs.writeFileSync(appBuildGradlePath, contents);
 }
